@@ -1,0 +1,12 @@
+{
+  "name": "com.eightaid.reward-codes",
+  "version": "3.0.0",
+  "license": "MIT",
+  "displayName": "GASRewardDB",
+  "description": "UniTaskでGoogle Apps Scriptの報酬コードを発行・受取するUnityクライアント。",
+  "unity": "6000.3",
+  "dependencies": {
+    "com.unity.modules.jsonserialize": "1.0.0",
+    "com.unity.modules.unitywebrequest": "1.0.0"
+  }
+}

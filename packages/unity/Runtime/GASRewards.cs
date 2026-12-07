@@ -1,0 +1,61 @@
+using System;
+using System.Threading;
+using Cysharp.Threading.Tasks;
+using UnityEngine;
+
+namespace EightAID.RewardCodes
+{
+    /// <summary>ゲームの設定JSONを使って、Unityのメインスレッドから報酬コードを操作する。</summary>
+    public static class GASRewards
+    {
+        private const string SettingsPath = "Assets/Resources/GASRewardDB.json";
+
+        [Serializable]
+        private sealed class Settings
+        {
+            public string endpoint = "";
+        }
+
+        /// <summary>指定した報酬のコードを発行する。</summary>
+        public static UniTask<string> IssueAsync(string rewardId, string fixedUserId = "", string note = "",
+            CancellationToken cancellationToken = default)
+        {
+            return LoadTransport().SendAsync("issue", "", cancellationToken,
+                rewardId: rewardId ?? "", fixedUserId: fixedUserId, note: note ?? "")
+                .ContinueWith(result => RequireSuccess(result).code);
+        }
+
+        /// <summary>コードを一度だけ使用済みにし、付与する報酬のIDを返す。</summary>
+        public static UniTask<RewardCodeResult> GetRewardAsync(string code, CancellationToken cancellationToken = default,
+            string recipientUserId = "")
+        {
+            return LoadTransport().SendAsync("get_reward", code, cancellationToken, recipientUserId: recipientUserId)
+                .ContinueWith(RequireSuccess);
+        }
+
+        private static RewardCodeResult RequireSuccess(RewardCodeResult result)
+        {
+            if (!result.ok)
+                throw new GASRewardDBException(result.status, result.httpStatus);
+            return result;
+        }
+
+        // 設定の修正先を例外に含め、初期化に失敗した状態を次の呼び出しへ持ち越さない。
+        private static GASRewardTransport LoadTransport()
+        {
+            var asset = Resources.Load<TextAsset>("GASRewardDB");
+            if (asset == null)
+                throw new GASRewardDBException("config_missing", 0, SettingsPath + " を配置してください。");
+
+            try
+            {
+                var settings = JsonUtility.FromJson<Settings>(asset.text);
+                return new GASRewardTransport(settings?.endpoint?.Trim());
+            }
+            catch (ArgumentException)
+            {
+                throw new GASRewardDBException("config_invalid", 0, SettingsPath + " の endpoint にGASのHTTPS URLを指定してください。");
+            }
+        }
+    }
+}

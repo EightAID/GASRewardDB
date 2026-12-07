@@ -1,0 +1,102 @@
+# GASRewardDB
+
+Unity・Godotのゲームで報酬コードを発行し、別のゲームで一度だけ受け取れるライブラリです。発行側と受取側は同じGoogleスプレッドシートを使います。
+
+**[関数一覧・引数表](docs/api.md)** · [MIT License](LICENSE)
+
+![発行側は報酬IDを渡してコードを取得し、受取側はコードを渡して報酬IDを取得する](docs/images/reward-code-flow.svg)
+
+## スプレッドシートとGASを用意する
+
+### 1. 空のシートからApps Scriptを開く
+
+[Googleスプレッドシート](https://docs.google.com/spreadsheets/u/0/)で **空白のスプレッドシート** を選び、**拡張機能 → Apps Script** を開きます。
+
+![新規作成画面にある、プラス印の「空白のスプレッドシート」](docs/images/01-create-spreadsheet.jpg)
+
+### 2. 報酬コードの台帳を作る
+
+左の **コード.gs** に [Code.gs](gas/Code.gs) の全文を貼って保存します。上部の関数一覧で **setupRewardCodes** を選び、左の **▶ 実行** を押します。
+
+![Apps Scriptの操作バー。左に「コード.gs」、上部に「実行」ボタンと「setupRewardCodes」の関数選択欄がある](docs/images/02-apps-script-editor.jpg)
+
+初回は表示された権限を確認して承認します。実行ログに `REWARD_DB_READY` と出たら、スプレッドシートを開いて `RewardCodes` タブを確認します。
+
+![Googleスプレッドシートのタブ一覧で選択中のRewardCodes](docs/images/reward-codes-tab.jpg)
+
+### 3. ゲームに設定するURLをコピーする
+
+Apps Script右上の **デプロイ → 新しいデプロイ** を開き、歯車から **ウェブアプリ** を選びます。
+
+![「新しいデプロイ」の左側にある歯車と「ウェブアプリ」の選択肢](docs/images/04-web-app-deploy.jpg)
+
+実行ユーザーは **自分**、ログイン不要のゲームならアクセスできるユーザーは **全員** にしてデプロイします。承認を求められたら許可し、表示された **ウェブアプリ URL**（末尾が `/exec`）をコピーします。公開済みなら **デプロイ → デプロイを管理** で確認できます。
+
+## 自分のプロジェクトに追加する
+
+**Unity 6.3 LTS以降** は、Package Managerの **Install package from git URL** で次の順に追加します。クローン済みなら **Install package from disk** で [package.json](packages/unity/package.json) を選べます。
+
+1. UniTask — `https://github.com/Cysharp/UniTask.git?path=src/UniTask/Assets/Plugins/UniTask`
+2. GASRewardDB — `https://github.com/EightAID/GASRewardDB.git?path=/packages/unity`
+
+**Godot** は、[reward_codes](packages/godot/addons/reward_codes) フォルダーを `res://addons/` にコピーします。
+
+### 接続先をJSONに書く
+
+発行側・受取側の両方に [GASRewardDB.json](GASRewardDB.json) を置き、`endpoint` に同じ `/exec` URLを貼ります。
+
+| エンジン | 配置先 |
+| --- | --- |
+| Unity | `Assets/Resources/GASRewardDB.json` |
+| Godot | `res://GASRewardDB.json`（`project.godot` の隣） |
+
+Godotでエクスポートする際はJSONとアドオンを含めます。JSONを生ファイルとして扱う場合は、リソース以外を含めるフィルターに `GASRewardDB.json` を追加してください。
+
+## RewardCodesタブの見方
+
+1行目は列名、2行目は型、3行目以降が発行履歴です。
+
+![RewardCodesタブの発行日時・受取日時と、末尾の備考](docs/images/reward-codes-sheet.jpg)
+
+| 列 | 列名 | 内容 |
+| --- | --- | --- |
+| A | `claimId` | 発行したコードごとの管理ID。 |
+| B | `codeHash` | 入力されたコードを照合するためのハッシュ値。 |
+| C | `issuedAt` | コードを発行した日時。 |
+| D | `claimedAt` | 報酬を受け取った日時。空欄なら未使用。 |
+| E | `rewardId` | 受取側が付与する報酬のID。 |
+| F | `issuerUser` | 発行者のゲーム内ID。無記名なら空欄。 |
+| G | `recipientUser` | 受取者のゲーム内ID。受取前または無記名なら空欄。 |
+| H | `備考` | 発行時に指定したメモ。 |
+
+## 使用例：exampleRewardでコインを10枚付与する
+
+発行側で表示したコードを、プレイヤーが受取側に入力します。`coins` はゲーム側で管理する所持コイン数です。
+
+**Unity**（`using EightAID.RewardCodes;`） · [発行の引数](docs/api.md#issueasync) · [受け取りの引数](docs/api.md#getrewardasync)
+
+```csharp
+// 発行側
+codeField.text = await GASRewards.IssueAsync("exampleReward");
+
+// 受取側
+var receipt = await GASRewards.GetRewardAsync(enteredCode);
+if (receipt.rewardId == "exampleReward")
+    coins += 10;
+```
+
+**Godot** · [発行の引数](docs/api.md#issue) · [受け取りの引数](docs/api.md#get_reward)
+
+```gdscript
+# 発行側
+var issued := await GASRewards.issue("exampleReward")
+if issued.ok:
+    code_field.text = issued.code
+
+# 受取側
+var receipt := await GASRewards.get_reward(entered_code)
+if receipt.ok and receipt.rewardId == "exampleReward":
+    coins += 10
+```
+
+コインを加算したら、ゲームのセーブ処理で保存します。同じコードで再度受け取ると `already_claimed` になります。[エラーの見方](docs/api.md#失敗時の扱い)

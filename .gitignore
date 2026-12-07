@@ -1,0 +1,11 @@
+.local/
+.clasp.json
+.godot/
+Library/
+Logs/
+Temp/
+UserSettings/
+obj/
+.vs/
+*.csproj
+*.sln

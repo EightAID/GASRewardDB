@@ -1,0 +1,5 @@
+{
+  "name": "EightAID.RewardCodes",
+  "rootNamespace": "EightAID.RewardCodes",
+  "references": ["UniTask"]
+}
