@@ -27,7 +27,7 @@ codeField.text = code;
 | `string note` | `""` | 台帳のH列に残すメモ。 |
 | `CancellationToken cancellationToken` | `default` | 待機を中断するときのトークン。 |
 
-**戻り値**　`string`。`await` した結果をそのまま表示・コピーできます。
+**戻り値**　`string`。`await` した結果をそのまま表示・コピーできます。発行に失敗した場合は `GASRewardDBException.Status` で理由を確認します。
 
 ### issue
 
@@ -57,7 +57,10 @@ Unityで入力されたコードを使います。受取者を記録するとき
 
 ```csharp
 var receipt = await GASRewards.GetRewardAsync(enteredCode, recipientUserId: playerId);
-Debug.Log(receipt.rewardId);
+if (receipt.ok)
+    Debug.Log(receipt.rewardId);
+else
+    Debug.LogWarning(receipt.status); // invalid_code または already_claimed
 ```
 
 | 引数・型 | 省略時 | 説明 |
@@ -66,7 +69,7 @@ Debug.Log(receipt.rewardId);
 | `CancellationToken cancellationToken` | `default` | 待機を中断するときのトークン。 |
 | `string recipientUserId` | `""` | 受取者のゲーム内ID。省略すると無記名。 |
 
-**戻り値**　`RewardCodeResult`。`rewardId` は付与する報酬のID、`claimId` は今回の受け取りを識別する管理IDです。
+**戻り値**　`RewardCodeResult`。`ok` が `true` なら `rewardId` は付与する報酬のID、`claimId` は今回の受け取りを識別する管理IDです。`ok` が `false` の場合は `status` で無効・受取済みを判別します。[画面表示の例](../README.md#使用例examplerewardでコインを10枚付与する)
 
 ### get_reward
 
@@ -96,15 +99,26 @@ if receipt.ok:
 
 ## 失敗時の扱い
 
-- **Unity**　`IssueAsync`、`GetRewardAsync` は失敗時に `GASRewardDBException` を投げます。`catch` で `error.Status` を確認してください。キャンセル時は `OperationCanceledException` です。
-- **Godot**　すべての関数が辞書を返します。`result.ok` が偽なら `result.status` を確認してください。
+- **Unity**　`GetRewardAsync` は `invalid_code` と `already_claimed` を `ok = false` の結果として返します。`IssueAsync` の失敗と、その他の受取エラーでは `catch (GASRewardDBException error)` で `error.Status` を確認します。キャンセル時は `OperationCanceledException` です。
+- **Godot**　発行・受取とも辞書を返します。`result.ok` が `false` なら `result.status` を確認してください。
 
-| 主なエラー | 意味 |
+| エラーコード | 意味 |
 | --- | --- |
 | `already_issued` | 同じ発行者IDで同じ報酬を発行済みです。 |
-| `invalid_code` / `already_claimed` | コードが見つからないか、すでに受取済みです。 |
-| `reward_id_required` / `invalid_reward_id` | 報酬IDが空か、指定できる形式を外れています。 |
-| `invalid_user_id` | ユーザーIDの形式を確認してください。 |
-| `config_missing` / `config_invalid` | 設定JSONの配置先、内容、`endpoint` を確認してください。 |
-| `not_configured` / `invalid_schema` | GASの初期設定、または台帳の構成を確認してください。 |
-| `network_error` / `http_error` | 通信に失敗しました。HTTPエラー時の番号はUnityの例外の `HttpStatus`、Godotの辞書の `httpStatus` で確認できます。 |
+| `invalid_code` | 入力した報酬コードが見つかりません。 |
+| `already_claimed` | この報酬コードはすでに受取済みです。 |
+| `reward_id_required` | 発行時の報酬IDが空です。 |
+| `invalid_reward_id` | 発行時の報酬IDの形式が不正です。 |
+| `reward_id_missing` | 台帳の該当行に報酬IDがありません。 |
+| `invalid_user_id` | 発行者IDまたは受取者IDの形式が不正です。 |
+| `invalid_request` | リクエストの本文や入力値が受け付けられませんでした。 |
+| `config_missing` | 接続設定のJSONファイルが見つかりません。 |
+| `config_invalid` | 接続設定のJSONまたは `endpoint` が不正です。 |
+| `not_configured` | GASが台帳に接続するための初期設定が済んでいません。 |
+| `invalid_schema` | 台帳のタブや列構成が想定と異なります。 |
+| `busy` | GASが台帳の処理用ロックを取得できませんでした。 |
+| `server_error` | GASで処理中にエラーが発生しました。 |
+| `network_error` | 通信に失敗しました。 |
+| `http_error` | HTTPエラーです。番号はUnityの例外の `HttpStatus`、Godotの辞書の `httpStatus` で確認できます。 |
+| `invalid_response` | 応答が想定したJSON形式ではありません。 |
+| `invalid_redirect` | GodotクライアントがGASのリダイレクト先から応答の取得を開始できませんでした。 |

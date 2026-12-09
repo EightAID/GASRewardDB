@@ -8,7 +8,7 @@ namespace EightAID.RewardCodes
     {
         /// <summary>GASが処理を受け付けた場合にtrue。</summary>
         public bool ok;
-        /// <summary>画面や付与処理を分岐するための結果コード。</summary>
+        /// <summary>受取結果を示すコード。受取失敗の戻り値では invalid_code または already_claimed。</summary>
         public string status;
         /// <summary>発行に成功したときに表示・コピーするコード。</summary>
         public string code;
@@ -23,7 +23,7 @@ namespace EightAID.RewardCodes
     /// <summary>発行・受け取りの失敗理由をゲームに通知する例外。</summary>
     public sealed class GASRewardDBException : Exception
     {
-        /// <summary>already_claimed、network_errorなどの理由。</summary>
+        /// <summary>already_issued、network_error、config_invalid などの失敗理由。</summary>
         public string Status { get; }
         /// <summary>HTTPエラー時のステータスコード。</summary>
         public long HttpStatus { get; }

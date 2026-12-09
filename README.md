@@ -41,6 +41,10 @@ Apps Script右上の **デプロイ → 新しいデプロイ** を開き、歯�
 
 **Godot** は、[reward_codes](packages/godot/addons/reward_codes) フォルダーを `res://addons/` にコピーします。
 
+### Unityで既存のパッケージを更新する
+
+Package Managerの **Install package from git URL** で、上記のGASRewardDBのURLをもう一度入力します。同じURLで追加し直すと、既存のロックを更新して最新コミットを取得します。[UnityのGit依存関係の更新手順](https://docs.unity.com/en-us/engine/6000.3/manual/packages-list/upm-git-dependencies/upm-git#locked-git-dependencies)
+
 ### 接続先をJSONに書く
 
 発行側・受取側の両方に [GASRewardDB.json](GASRewardDB.json) を置き、`endpoint` に同じ `/exec` URLを貼ります。
@@ -80,10 +84,32 @@ Godotでエクスポートする際はJSONとアドオンを含めます。JSON�
 codeField.text = await GASRewards.IssueAsync("exampleReward");
 
 // 受取側
-var receipt = await GASRewards.GetRewardAsync(enteredCode);
-if (receipt.rewardId == "exampleReward")
-    coins += 10;
+try
+{
+    var receipt = await GASRewards.GetRewardAsync(enteredCode);
+    if (!receipt.ok)
+    {
+        statusLabel.text = receipt.status switch
+        {
+            "invalid_code" => "コードが見つかりません。入力を確認してください。",
+            "already_claimed" => "このコードはすでに受取済みです。",
+            _ => "報酬を受け取れませんでした。"
+        };
+    }
+    else if (receipt.rewardId == "exampleReward")
+    {
+        coins += 10;
+        statusLabel.text = "コインを10枚受け取りました。";
+    }
+}
+catch (GASRewardDBException error)
+{
+    statusLabel.text = "報酬を受け取れませんでした。";
+    UnityEngine.Debug.LogWarning($"報酬の受取エラー ({error.Status})");
+}
 ```
+
+Unityの受取処理では、無効・受取済みのコードが `ok = false` で返ります。この2件を例外の `catch` で処理していた場合は、上の例のように `receipt.status` を確認してください。通信・設定などの失敗は例外の `Status` で判別できます。[エラーコード一覧](docs/api.md#失敗時の扱い)
 
 **Godot** · [発行の引数](docs/api.md#issue) · [受け取りの引数](docs/api.md#get_reward)
 

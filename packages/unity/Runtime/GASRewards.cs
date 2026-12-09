@@ -25,12 +25,15 @@ namespace EightAID.RewardCodes
                 .ContinueWith(result => RequireSuccess(result).code);
         }
 
-        /// <summary>コードを一度だけ使用済みにし、付与する報酬のIDを返す。</summary>
+        /// <summary>報酬コードを受け取る。無効・受取済みのコードは ok が false の結果で返す。</summary>
+        /// <exception cref="GASRewardDBException">通信・設定など、受取判定を続けられない場合。</exception>
         public static UniTask<RewardCodeResult> GetRewardAsync(string code, CancellationToken cancellationToken = default,
             string recipientUserId = "")
         {
             return LoadTransport().SendAsync("get_reward", code, cancellationToken, recipientUserId: recipientUserId)
-                .ContinueWith(RequireSuccess);
+                .ContinueWith(result => result.status is "invalid_code" or "already_claimed"
+                    ? result
+                    : RequireSuccess(result));
         }
 
         private static RewardCodeResult RequireSuccess(RewardCodeResult result)
