@@ -21,6 +21,8 @@
 {"action":"issue","rewardId":"Coin","usage":"reusable","adminToken":"ここに管理サーバーのトークン"}
 ```
 
+`usage` は使い切りなら `"single"` または数値の `0`、繰り返し利用なら `"reusable"` または数値の `1` です。省略時は使い切りです。
+
 備考が必要な場合は、UTF-8をBase64にした `note64` を指定します。`issuerUser` を指定した場合は、使い切りと共通の重複発行判定が働きます。成功時は `issued` と `code` を返します。
 
 ### IssueAsync
@@ -102,17 +104,27 @@ if receipt.ok:
 
 ### 繰り返し利用コードの受け取り
 
-新しい受取操作ごとに、小文字の16進数32桁の操作IDを生成します。再試行できるように最初の送信前に保存し、同じコード・受取者・操作IDを再送すると同じ `claimId` が返ります。ゲーム側は `claimId` を報酬と一緒に保存し、同じ受取結果を二重に付与しないようにします。
+**記名**の場合は、ゲームが受取者の固定IDを渡します。同じコードと受取者IDの組み合わせで受取済みなら `already_claimed` が返ります。操作IDの指定は任意です。
 
 ```csharp
-var receipt = await GASRewards.GetRewardWithRequestIdAsync(enteredCode, requestId, playerId);
+var receipt = await GASRewards.GetRewardAsync(enteredCode, recipientUserId: playerId);
 ```
 
 ```gdscript
-var receipt := await GASRewards.get_reward(entered_code, player_id, request_id)
+var receipt := await GASRewards.get_reward(entered_code, player_id)
 ```
 
-操作IDは POST本文の `requestId` として送られます。使い切りコードでも同じ関数を呼べます。使い切りの受取済み判定は従来どおり `already_claimed` です。
+**無記名**の場合は、受取者IDを空欄にし、新しい受取操作ごとに小文字の16進数32桁の操作IDを生成します。操作IDは最初の送信前に保存し、同じコード・操作IDを再送すると同じ `claimId` が返ります。ゲーム側は `claimId` を報酬と一緒に保存し、同じ受取結果の二重付与を防ぎます。
+
+```csharp
+var receipt = await GASRewards.GetRewardWithRequestIdAsync(enteredCode, requestId);
+```
+
+```gdscript
+var receipt := await GASRewards.get_reward(entered_code, "", request_id)
+```
+
+操作IDは POST本文の `requestId` として送られます。使い切りコードでも同じ関数を呼べます。
 
 ## 入力できる値
 
@@ -132,10 +144,10 @@ var receipt := await GASRewards.get_reward(entered_code, player_id, request_id)
 | --- | --- |
 | `already_issued` | 同じ発行者IDで同じ報酬を発行済みです。 |
 | `invalid_code` | 入力した報酬コードが見つかりません。 |
-| `already_claimed` | この報酬コードはすでに受取済みです。 |
+| `already_claimed` | 使い切りコードが使用済みか、繰り返し利用コードを同じ受取者が使用済みです。 |
 | `invalid_usage` | 発行時の利用方式が不正です。 |
 | `forbidden` | 繰り返し利用コードの発行に必要な管理者トークンを確認できません。 |
-| `request_id_required` | 繰り返し利用コードの受取に必要な操作IDがありません。 |
+| `request_id_required` | 繰り返し利用コードの無記名受取に必要な操作IDがありません。 |
 | `invalid_request_id` | 受取の操作IDの形式が不正です。 |
 | `request_conflict` | 同じコードと操作IDが別の受取者で記録されています。 |
 | `reward_id_required` | 発行時の報酬IDが空です。 |

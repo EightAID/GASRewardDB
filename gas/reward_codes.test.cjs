@@ -23,6 +23,10 @@ function createSheet(rows = []) {
     getMaxColumns: () => maxColumns,
     insertRowsAfter: (last, count) => { maxRows = last + count; },
     insertColumnsAfter: (last, count) => { maxColumns = last + count; },
+    deleteColumn(column) {
+      cells.forEach(row => row.splice(column - 1, 1));
+      maxColumns--;
+    },
     setFrozenRows() {},
     setColumnWidth() {},
     setColumnWidths() {},
@@ -48,9 +52,10 @@ function createSheet(rows = []) {
         createTextFinder(key) {
           return {
             matchEntireCell(enabled) { assert.equal(enabled, true); return this; },
-            findNext() {
-              const index = range.getValues().findIndex(([cell]) => cell === key);
-              return index < 0 ? null : { getRow: () => firstRow + index };
+            matchCase(enabled) { assert.equal(enabled, true); return this; },
+            findAll() {
+              return range.getValues().flatMap(([cell], index) =>
+                cell === key ? [{ getRow: () => firstRow + index }] : []);
             },
           };
         },
@@ -150,7 +155,7 @@ test('旧台帳の発行・引き換えを維持し、移行の再実行で履�
   assert.equal(app.redeem(current.code).status, 'already_claimed');
 });
 
-test('繰り返し利用コードは管理APIかシートから発行し、再試行と新規受取を区別する', () => {
+test('記名はコードごとに一度、無記名は操作ごとに受け取れる', () => {
   const app = createRuntime();
   app.setup();
   const token = '12'.repeat(32);
@@ -158,12 +163,14 @@ test('繰り返し利用コードは管理APIかシートから発行し、再�
   assert.equal(app.issue(reusable).status, 'forbidden');
   app.properties.set('rewardAdminTokenHash', sha256(token));
   assert.equal(app.issue({ ...reusable, adminToken: 'ab'.repeat(32) }).status, 'forbidden');
+  assert.equal(app.issue({ usage: 1 }).status, 'forbidden');
   assert.equal(app.issue({ usage: false }).status, 'invalid_usage');
-  const issued = app.issue({ ...reusable, adminToken: token });
+  assert.equal(app.issue({ usage: '1', adminToken: token }).status, 'invalid_usage');
+  const issued = app.issue({ usage: 1, adminToken: token });
   assert.equal(issued.status, 'issued');
   assert.equal(app.redeem(issued.code).status, 'request_id_required');
   assert.equal(app.redeem(issued.code, { requestId: 'bad' }).status, 'invalid_request_id');
-  const receiptRequest = { recipientUser: '001', requestId: requestId() };
+  const receiptRequest = { requestId: requestId() };
   app.setBusy(true);
   assert.equal(app.redeem(issued.code, receiptRequest).status, 'busy');
   app.setBusy(false);
@@ -172,10 +179,20 @@ test('繰り返し利用コードは管理APIかシートから発行し、再�
   assert.equal(receipt.rewardId, 'Coin');
   assert.deepEqual(app.redeem(issued.code.toUpperCase(), receiptRequest), receipt);
   assert.equal(app.redeem(issued.code, { ...receiptRequest, recipientUser: '002' }).status, 'request_conflict');
-  const next = app.redeem(issued.code, { recipientUser: '001', requestId: requestId() });
-  const other = app.redeem(issued.code, { recipientUser: '002', requestId: requestId() });
-  assert.equal(new Set([receipt.claimId, next.claimId, other.claimId]).size, 3);
-  assert.equal(app.sheets.get('RewardClaims').cells.length, 5);
+  const next = app.redeem(issued.code, { requestId: requestId() });
+  assert.equal(next.status, 'redeemed');
+
+  const namedRequest = { recipientUser: '001', requestId: requestId() };
+  const named = app.redeem(issued.code, namedRequest);
+  assert.equal(named.status, 'redeemed');
+  assert.equal(app.redeem(issued.code, namedRequest).status, 'already_claimed');
+  assert.equal(app.redeem(issued.code, { recipientUser: '001', requestId: requestId() }).status, 'already_claimed');
+  assert.equal(app.redeem(issued.code, { requestId: namedRequest.requestId }).status, 'request_conflict');
+  const other = app.redeem(issued.code, { recipientUser: '002' });
+  assert.equal(other.status, 'redeemed');
+  assert.equal(app.redeem(issued.code, { recipientUser: '002' }).status, 'already_claimed');
+  assert.equal(new Set([receipt.claimId, next.claimId, named.claimId, other.claimId]).size, 4);
+  assert.equal(app.sheets.get('RewardClaims').cells.length, 6);
   const ledger = app.sheets.get('RewardCodes').cells;
   assert.equal(ledger[2][3], '');
   assert.equal(ledger[2][8], 'reusable');
@@ -193,9 +210,43 @@ test('繰り返し利用コードは管理APIかシートから発行し、再�
   assert.equal(ledger[3][7], "'=1+1");
   assert.equal(ledger[3][8], 'reusable');
   assert.equal(app.redeem(sheetCode, receiptRequest).status, 'redeemed');
+  assert.equal(app.redeem(sheetCode, namedRequest).status, 'redeemed');
   app.uiState.prompts.push('Coin', '');
   app.context[app.uiState.items.get('使い切りコードを発行')]();
   const single = app.uiState.alert.split('\n')[0];
   assert.equal(app.redeem(single).status, 'redeemed');
   assert.equal(app.redeem(single).status, 'already_claimed');
+  const numericSingle = app.issue({ usage: 0 });
+  assert.equal(ledger.at(-1)[8], 'single');
+  assert.equal(app.redeem(numericSingle.code).status, 'redeemed');
+  assert.equal(app.redeem(numericSingle.code).status, 'already_claimed');
+});
+
+test('7列の旧履歴の受取を維持し、派生キー列だけを移行する', () => {
+  const app = createRuntime();
+  app.setup();
+  const token = '34'.repeat(32);
+  app.properties.set('rewardAdminTokenHash', sha256(token));
+  const issued = app.issue({ usage: 'reusable', adminToken: token });
+  assert.equal(issued.status, 'issued');
+  const named = { recipientUser: '001' };
+  assert.equal(app.redeem(issued.code, named).status, 'redeemed');
+  const history = app.sheets.get('RewardClaims');
+  history.cells[0].unshift('requestKey');
+  history.cells[1].unshift('string');
+  history.cells[2].unshift('legacy-key');
+  const anonymous = { requestId: requestId() };
+  const oldReceipt = app.redeem(issued.code, anonymous);
+  assert.equal(oldReceipt.status, 'redeemed');
+  assert.equal(app.redeem(issued.code, named).status, 'already_claimed');
+  assert.deepEqual(app.redeem(issued.code, anonymous), oldReceipt);
+  assert.match(history.cells[3][0], /^[0-9a-f]{64}$/);
+  const expectedRows = history.cells.map(row => row.slice(1));
+  app.setup();
+  app.setup();
+  assert.deepEqual(history.cells, expectedRows);
+  assert.equal(app.redeem(issued.code, named).status, 'already_claimed');
+  assert.deepEqual(app.redeem(issued.code, anonymous), oldReceipt);
+  assert.equal(app.redeem(issued.code, { requestId: requestId() }).status, 'redeemed');
+  assert.equal(history.cells.at(-1).length, 6);
 });

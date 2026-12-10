@@ -12,7 +12,7 @@ static func issue(reward_id: String, fixed_user_id: String = "", note: String = 
 		return await client.issue(reward_id, fixed_user_id, note))
 
 
-## 付与する rewardId と claimId を返す。繰り返し利用コードでは同じ受取操作の再試行に同じ request_id を渡す。
+## 付与する rewardId と claimId を返す。繰り返し利用コードの無記名受取では、再試行に同じ request_id を渡す。
 static func get_reward(code: String, recipient_user_id: String = "", request_id: String = "") -> Dictionary:
 	return await _run(func(client: _RewardCodeClient) -> Dictionary:
 		return await client.get_reward(code, recipient_user_id, request_id))

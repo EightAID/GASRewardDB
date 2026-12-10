@@ -11,8 +11,8 @@ const LEGACY_WIDTH = 8;
 const HEADERS = ['claimId', 'codeHash', 'issuedAt', 'claimedAt', 'rewardId', 'issuerUser', 'recipientUser', '備考', 'usage'];
 const TYPES = ['string', 'string', 'DateTime', 'DateTime', 'string', 'string', 'string', 'string', 'string'];
 const CLAIM_SHEET = 'RewardClaims';
-const CLAIM_HEADERS = ['requestKey', 'claimId', 'codeId', 'claimedAt', 'rewardId', 'recipientUser', 'requestId'];
-const CLAIM_TYPES = ['string', 'string', 'string', 'DateTime', 'string', 'string', 'string'];
+const CLAIM_HEADERS = ['claimId', 'codeId', 'claimedAt', 'rewardId', 'recipientUser', 'requestId'];
+const CLAIM_TYPES = ['string', 'string', 'DateTime', 'string', 'string', 'string'];
 const SPREADSHEET_ID_KEY = 'rewardSpreadsheetId';
 const ADMIN_TOKEN_HASH_KEY = 'rewardAdminTokenHash';
 const DATA_ROW = 3;
@@ -20,7 +20,7 @@ const DATETIME_FORMAT = 'yyyy-mm-dd hh:mm:ss.000';
 const USAGE_SINGLE = 'single';
 const USAGE_REUSABLE = 'reusable';
 const COLUMN = { id: 0, hash: 1, issuedAt: 2, claimedAt: 3, rewardId: 4, issuerUser: 5, recipientUser: 6, note: 7, usage: 8 };
-const CLAIM_COLUMN = { key: 0, id: 1, claimedAt: 3, rewardId: 4, recipientUser: 5 };
+const CLAIM_COLUMN = { id: 0, codeId: 1, claimedAt: 2, rewardId: 3, recipientUser: 4, requestId: 5 };
 
 // シート編集者が開いたときだけ、発行操作の入口を追加する。
 function onOpen() {
@@ -94,7 +94,8 @@ function setupRewardLedger_(spreadsheet) {
   if (claims.getLastRow() === 0) {
     writeRewardRows_(claims, 1, [CLAIM_HEADERS, CLAIM_TYPES]);
   }
-  validateLedger_(claims, CLAIM_HEADERS, CLAIM_TYPES, CLAIM_HEADERS.length);
+  // 旧履歴の先頭にある派生キーの列だけを取り除き、受取記録を引き継ぐ。
+  if (claimLedgerOffset_(claims) === 1) claims.deleteColumn(1);
   // 既存の受取日時とハッシュに触れず、空欄の旧行は使い切りとして扱う。
   if (width === LEGACY_WIDTH) {
     ensureRewardSheetSize_(sheet, 2, HEADERS.length);
@@ -113,7 +114,6 @@ function setupRewardLedger_(spreadsheet) {
   claims.getRange(2, 1, 1, CLAIM_TYPES.length).setBackground('#fff2cc').setFontColor('#19334b');
   claims.setFrozenRows(DATA_ROW - 1);
   claims.setColumnWidths(1, CLAIM_HEADERS.length, 190);
-  claims.setColumnWidth(CLAIM_COLUMN.key + 1, 255);
 }
 
 // クライアントは status を見て処理を分岐するため、失敗時も同じ JSON 形式で返す。
@@ -177,8 +177,9 @@ function processReward_(spreadsheet, request, note) {
     const index = findCode_(rows, request.code);
     const row = rows[index];
     if (!row) fail_('invalid_code');
-    if (readUsage_(row[COLUMN.usage] || USAGE_SINGLE) === USAGE_REUSABLE) {
-      return redeemReusable_(rewardClaims_(spreadsheet, width), row, request);
+    if (readUsage_(row[COLUMN.usage] === '' ? USAGE_SINGLE : row[COLUMN.usage]) === USAGE_REUSABLE) {
+      const { sheet: claims, offset } = rewardClaims_(spreadsheet, width);
+      return redeemReusable_(claims, offset, row, request);
     }
     return redeem_(sheet, row, index, request.recipientUser);
   });
@@ -194,8 +195,19 @@ function rewardLedgerWidth_(sheet) {
 function rewardClaims_(spreadsheet, width) {
   if (width !== HEADERS.length) fail_('not_configured');
   const sheet = spreadsheet.getSheetByName(CLAIM_SHEET);
+  return { sheet, offset: claimLedgerOffset_(sheet) };
+}
+
+// 更新版の公開から台帳移行までの間も、既存の7列形式で受取を処理する。
+function claimLedgerOffset_(sheet) {
+  if (sheet && sheet.getLastColumn() === CLAIM_HEADERS.length + 1) {
+    const legacyHeaders = ['requestKey', ...CLAIM_HEADERS];
+    const legacyTypes = ['string', ...CLAIM_TYPES];
+    validateLedger_(sheet, legacyHeaders, legacyTypes, legacyHeaders.length);
+    return 1;
+  }
   validateLedger_(sheet, CLAIM_HEADERS, CLAIM_TYPES, CLAIM_HEADERS.length);
-  return sheet;
+  return 0;
 }
 
 // 手編集などで列がずれた台帳には書き込まない。
@@ -251,36 +263,51 @@ function redeem_(sheet, row, index, rawRecipientUser) {
   return { ok: true, status: 'redeemed', claimId: row[COLUMN.id], rewardId };
 }
 
-// コードごとの操作IDで通信の再試行を識別し、新規受取だけを履歴に追記する。
-function redeemReusable_(claims, row, request) {
+// 記名はコードごとに一度だけとし、無記名は操作IDで再試行と新規受取を区別する。
+function redeemReusable_(claims, offset, row, request) {
   const rewardId = row[COLUMN.rewardId];
   if (!rewardId) fail_('reward_id_missing');
-  const recipientUser = optionalUserId_(request.recipientUser);
-  const requestId = request.requestId;
-  if (requestId == null || requestId === '') fail_('request_id_required');
-  if (typeof requestId !== 'string' || !/^[0-9a-f]{32}$/.test(requestId)) fail_('invalid_request_id');
-
   const codeId = row[COLUMN.id];
-  const key = digest_(codeId + ':' + requestId);
-  const lastRow = claims.getLastRow();
-  if (lastRow >= DATA_ROW) {
-    const match = claims.getRange(DATA_ROW, CLAIM_COLUMN.key + 1, lastRow - DATA_ROW + 1, 1)
-      .createTextFinder(key).matchEntireCell(true).findNext();
-    if (match) {
-      const [receipt] = claims.getRange(match.getRow(), 1, 1, CLAIM_HEADERS.length).getValues();
-      if (receipt[CLAIM_COLUMN.recipientUser] !== recipientUser) fail_('request_conflict');
-      return { ok: true, status: 'redeemed', claimId: receipt[CLAIM_COLUMN.id], rewardId: receipt[CLAIM_COLUMN.rewardId] };
-    }
+  const recipientUser = optionalUserId_(request.recipientUser);
+  if (recipientUser !== '' && findClaim_(claims, offset, codeId, CLAIM_COLUMN.recipientUser, recipientUser)) {
+    fail_('already_claimed');
   }
+
+  const requestId = request.requestId ?? '';
+  if (recipientUser === '' && requestId === '') fail_('request_id_required');
+  if (requestId !== '' && (typeof requestId !== 'string' || !/^[0-9a-f]{32}$/.test(requestId))) {
+    fail_('invalid_request_id');
+  }
+  const receipt = requestId === '' ? null : findClaim_(claims, offset, codeId, CLAIM_COLUMN.requestId, requestId);
+  if (receipt) {
+    if (receipt[CLAIM_COLUMN.recipientUser] !== recipientUser) fail_('request_conflict');
+    return { ok: true, status: 'redeemed', claimId: receipt[CLAIM_COLUMN.id], rewardId: receipt[CLAIM_COLUMN.rewardId] };
+  }
+
   const claimId = Utilities.getUuid();
-  const values = [key, claimId, codeId, new Date(), rewardId, recipientUser, requestId];
-  writeRewardRows_(claims, lastRow + 1, [values], CLAIM_COLUMN.claimedAt + 1, 1);
+  const values = [claimId, codeId, new Date(), rewardId, recipientUser, requestId];
+  if (offset === 1) values.unshift(requestId === '' ? '' : digest_(codeId + ':' + requestId));
+  writeRewardRows_(claims, claims.getLastRow() + 1, [values], CLAIM_COLUMN.claimedAt + offset + 1, 1);
   return { ok: true, status: 'redeemed', claimId, rewardId };
 }
 
+// 受取者や操作IDの検索結果をコードIDで絞り、別コードの履歴とは独立して判定する。
+function findClaim_(claims, offset, codeId, column, value) {
+  const count = claims.getLastRow() - DATA_ROW + 1;
+  if (count <= 0) return null;
+  const matches = claims.getRange(DATA_ROW, column + offset + 1, count, 1)
+    .createTextFinder(value).matchEntireCell(true).matchCase(true).findAll();
+  for (const match of matches) {
+    const [receipt] = claims.getRange(match.getRow(), offset + 1, 1, CLAIM_HEADERS.length).getValues();
+    if (receipt[CLAIM_COLUMN.codeId] === codeId) return receipt;
+  }
+  return null;
+}
+
+// APIは文字列と数値を受け付け、台帳には従来どおり文字列で保存する。
 function readUsage_(usage) {
-  if (usage === undefined || usage === USAGE_SINGLE) return USAGE_SINGLE;
-  if (usage === USAGE_REUSABLE) return USAGE_REUSABLE;
+  if (usage === undefined || usage === USAGE_SINGLE || usage === 0) return USAGE_SINGLE;
+  if (usage === USAGE_REUSABLE || usage === 1) return USAGE_REUSABLE;
   fail_('invalid_usage');
 }
 

@@ -33,7 +33,7 @@ namespace EightAID.RewardCodes
             return GetRewardWithRequestIdAsync(code, null, recipientUserId, cancellationToken);
         }
 
-        /// <summary>繰り返し利用コードを受け取る。同じ受取操作を再試行するときは同じ requestId を渡す。</summary>
+        /// <summary>操作IDを指定して受け取る。繰り返し利用コードの無記名受取では、再試行に同じ requestId を渡す。</summary>
         public static UniTask<RewardCodeResult> GetRewardWithRequestIdAsync(string code, string requestId,
             string recipientUserId = "", CancellationToken cancellationToken = default)
         {
