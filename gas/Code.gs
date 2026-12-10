@@ -14,7 +14,6 @@ const CLAIM_SHEET = 'RewardClaims';
 const CLAIM_HEADERS = ['claimId', 'codeId', 'claimedAt', 'rewardId', 'recipientUser', 'requestId'];
 const CLAIM_TYPES = ['string', 'string', 'DateTime', 'string', 'string', 'string'];
 const SPREADSHEET_ID_KEY = 'rewardSpreadsheetId';
-const ADMIN_TOKEN_HASH_KEY = 'rewardAdminTokenHash';
 const DATA_ROW = 3;
 const DATETIME_FORMAT = 'yyyy-mm-dd hh:mm:ss.000';
 const USAGE_SINGLE = 'single';
@@ -152,9 +151,6 @@ function handleReward_(request) {
   if (!spreadsheetId) fail_('not_configured');
   let note = '';
   if (request.action === 'issue') {
-    if (readUsage_(request.usage) === USAGE_REUSABLE) {
-      requireRewardAdmin_(request.adminToken, properties.getProperty(ADMIN_TOKEN_HASH_KEY));
-    }
     note = readNote_(request.note64 ?? '');
   }
   return processReward_(SpreadsheetApp.openById(spreadsheetId), request, note);
@@ -309,19 +305,6 @@ function readUsage_(usage) {
   if (usage === undefined || usage === USAGE_SINGLE || usage === 0) return USAGE_SINGLE;
   if (usage === USAGE_REUSABLE || usage === 1) return USAGE_REUSABLE;
   fail_('invalid_usage');
-}
-
-// 公開APIの使い切り発行と独立して、管理者が発行したトークンをハッシュで検証する。
-function requireRewardAdmin_(token, expectedHash) {
-  if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token) || !/^[0-9a-f]{64}$/.test(expectedHash || '')) {
-    fail_('forbidden');
-  }
-  const hash = digest_(token);
-  let difference = 0;
-  for (let index = 0; index < hash.length; index++) {
-    difference |= hash.charCodeAt(index) ^ expectedHash.charCodeAt(index);
-  }
-  if (difference !== 0) fail_('forbidden');
 }
 
 // 備考をコピーペーストしても先頭の等号を数式として登録しない。

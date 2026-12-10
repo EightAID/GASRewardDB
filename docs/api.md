@@ -11,14 +11,28 @@
 
 報酬IDを渡すと、GASが台帳に1件追加します。発行者IDを省くと毎回新しいコードが返ります。同じ発行者IDと報酬IDの組み合わせで再発行すると `already_issued` になります。コードを再表示したい場合は、発行時にゲーム側で保存してください。
 
-### 管理サーバーから繰り返し利用コードを発行する
+### 繰り返し利用コードの発行
 
-ゲーム用SDKからの発行は使い切りです。繰り返し利用コードは [スプレッドシートの発行メニュー](../README.md#スプレッドシートで発行する) または管理サーバーから発行できます。
+繰り返し利用コードは [スプレッドシートの発行メニュー](../README.md#スプレッドシートで発行する)、SDK、HTTP APIで発行できます。SDKとHTTP APIから利用する場合は、最新版の `Code.gs` をデプロイしてください。
 
-管理サーバーで暗号学的乱数32バイトを小文字の16進数にしたトークンを生成し、その文字列の SHA-256 を小文字の16進数で Apps Script のスクリプト プロパティ `rewardAdminTokenHash` に設定します。トークンの原文は管理サーバーのシークレットに保管します。管理サーバーから `/exec` に `Content-Type: text/plain;charset=UTF-8` で次のJSONを POST します。
+UnityのSDKでは、`usage` に `RewardCodeUsage.Reusable` を指定します。
+
+```csharp
+string code = await GASRewards.IssueAsync("Coin", usage: RewardCodeUsage.Reusable);
+```
+
+GodotのSDKでは、`usage` に `"reusable"` または `1` を指定します。
+
+```gdscript
+var issued := await GASRewards.issue("Coin", "", "", "reusable")
+if issued.ok:
+    code_field.text = issued.code
+```
+
+HTTPで直接発行するときは、`/exec` に `Content-Type: text/plain;charset=UTF-8` で次のJSONを POST します。
 
 ```json
-{"action":"issue","rewardId":"Coin","usage":"reusable","adminToken":"ここに管理サーバーのトークン"}
+{"action":"issue","rewardId":"Coin","usage":"reusable"}
 ```
 
 `usage` は使い切りなら `"single"` または数値の `0`、繰り返し利用なら `"reusable"` または数値の `1` です。省略時は使い切りです。
@@ -40,6 +54,7 @@ codeField.text = code;
 | `string fixedUserId` | `""` | 発行者のゲーム内ID。省略すると無記名。 |
 | `string note` | `""` | 台帳のH列に残すメモ。 |
 | `CancellationToken cancellationToken` | `default` | 待機を中断するときのトークン。 |
+| `RewardCodeUsage usage` | `Single` | `Single` は使い切り、`Reusable` は繰り返し利用。 |
 
 **戻り値**　`string`。`await` した結果をそのまま表示・コピーできます。発行に失敗した場合は `GASRewardDBException.Status` で理由を確認します。
 
@@ -58,6 +73,7 @@ if issued.ok:
 | `reward_id: String` | 必須 | 付与する報酬のID。例は `Coin`。 |
 | `fixed_user_id: String` | `""` | 発行者のゲーム内ID。省略すると無記名。 |
 | `note: String` | `""` | 台帳のH列に残すメモ。 |
+| `usage: Variant` | `"single"` | `"single"` または `0` は使い切り、`"reusable"` または `1` は繰り返し利用。 |
 
 **戻り値**　`Dictionary`。成功時は `code`、失敗時は `status` を読みます。
 
@@ -146,7 +162,6 @@ var receipt := await GASRewards.get_reward(entered_code, "", request_id)
 | `invalid_code` | 入力した報酬コードが見つかりません。 |
 | `already_claimed` | 使い切りコードが使用済みか、繰り返し利用コードを同じ受取者が使用済みです。 |
 | `invalid_usage` | 発行時の利用方式が不正です。 |
-| `forbidden` | 繰り返し利用コードの発行に必要な管理者トークンを確認できません。 |
 | `request_id_required` | 繰り返し利用コードの無記名受取に必要な操作IDがありません。 |
 | `invalid_request_id` | 受取の操作IDの形式が不正です。 |
 | `request_conflict` | 同じコードと操作IDが別の受取者で記録されています。 |

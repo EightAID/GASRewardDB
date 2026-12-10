@@ -6,10 +6,15 @@ const SETTINGS_PATH: String = "res://GASRewardDB.json"
 const TIMEOUT_SECONDS: float = 35.0
 
 
-## 発行者IDと備考は任意。発行に成功したら code をゲーム側で表示する。
-static func issue(reward_id: String, fixed_user_id: String = "", note: String = "") -> Dictionary:
+## 使い切りが既定。繰り返し利用は usage に "reusable" または 1 を渡して発行する。
+static func issue(
+	reward_id: String,
+	fixed_user_id: String = "",
+	note: String = "",
+	usage: Variant = "single"
+) -> Dictionary:
 	return await _run(func(client: _RewardCodeClient) -> Dictionary:
-		return await client.issue(reward_id, fixed_user_id, note))
+		return await client.issue(reward_id, fixed_user_id, note, usage))
 
 
 ## 付与する rewardId と claimId を返す。繰り返し利用コードの無記名受取では、再試行に同じ request_id を渡す。
