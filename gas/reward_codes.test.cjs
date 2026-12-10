@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { createHash, randomUUID } = require('node:crypto');
+const { createHash, createHmac, randomUUID } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const test = require('node:test');
@@ -113,6 +113,7 @@ function createRuntime(legacy = false) {
     Utilities: {
       getUuid: randomUUID,
       computeDigest: (_algorithm, value) => [...createHash('sha256').update(value).digest()],
+      computeHmacSha256Signature: (value, key) => [...createHmac('sha256', key).update(value).digest()],
       DigestAlgorithm: { SHA_256: 'SHA_256' },
       Charset: { UTF_8: 'UTF_8' },
       base64Decode: value => Buffer.from(value, 'base64'),
@@ -123,13 +124,49 @@ function createRuntime(legacy = false) {
   vm.runInContext(source, context);
   const call = (action, fields) => JSON.parse(context.doPost({ postData: { contents: JSON.stringify({ action, ...fields }) } }));
   return {
-    sheets, uiState, context,
+    sheets, uiState, context, properties, call,
     setup: () => context.setupRewardCodes(),
     issue: fields => call('issue', { rewardId: 'Coin', ...fields }),
     redeem: (code, fields) => call('get_reward', { code, ...fields }),
     setBusy: value => { busy = value; },
   };
 }
+
+test('本人確認済みの発行を再送しても1件になり、既存の使用状況と旧コードを照合する', () => {
+  const app = createRuntime(true);
+  const rewardId = 'zundoko_cc_mochi';
+  const legacyIssuer = 'mochinui-test-' + '1'.repeat(64);
+  const legacy = app.issue({ rewardId, issuerUser: legacyIssuer });
+  const key = 'a'.repeat(64);
+  app.properties.set('MOCHINUI_REWARD_KEY', key);
+  const issuerUser = 'mochinui-test-' + '2'.repeat(64);
+  const sign = (fields = {}) => {
+    const request = { action: 'account_issue', rewardId, issuerUser, knownCode: '', issuedAt: Math.floor(Date.now() / 1000), ...fields };
+    const message = JSON.stringify(['mochinui-account-reward-v1', request.action, request.rewardId, request.issuerUser,
+      request.knownCode, request.issuedAt]);
+    request.signature = createHmac('sha256', key).update(message).digest('hex');
+    return request;
+  };
+  assert.equal(app.issue({ rewardId, issuerUser }).status, 'forbidden');
+  assert.equal(app.call('account_issue', { ...sign(), issuerUser: legacyIssuer }).status, 'forbidden');
+  assert.equal(app.call('account_issue', sign({ issuedAt: 0 })).status, 'forbidden');
+  assert.equal(app.call('account_issue', sign({ issuerUser: legacyIssuer })).status, 'already_issued');
+  assert.equal(app.call('account_issue', sign({ issuerUser: legacyIssuer, knownCode: legacy.code })).code, legacy.code);
+  const first = app.call('account_issue', sign());
+  assert.equal(first.status, 'issued');
+  assert.equal(app.call('account_issue', sign()).code, first.code);
+  const ledger = app.sheets.get('RewardCodes').cells;
+  assert.equal(ledger.length, 4);
+  const status = sign({ action: 'account_status', knownCode: first.code });
+  assert.equal(app.call('account_status', { ...status, action: 'account_issue' }).status, 'forbidden');
+  assert.equal(app.call('account_status', status).status, 'available');
+  assert.equal(app.call('account_status', status).status, 'available');
+  assert.equal(ledger[3][3], '');
+  assert.equal(app.redeem(first.code).status, 'redeemed');
+  assert.equal(app.call('account_status', status).status, 'already_claimed');
+  assert.equal(app.call('account_issue', sign()).status, 'already_claimed');
+  assert.equal(ledger.length, 4);
+});
 
 test('旧台帳の発行・引き換えを維持し、移行の再実行で履歴を保つ', () => {
   const app = createRuntime(true);
