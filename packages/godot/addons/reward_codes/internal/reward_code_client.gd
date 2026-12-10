@@ -13,12 +13,24 @@ func _init(request: HTTPRequest, endpoint: String) -> void:
 	_endpoint = endpoint
 
 
-## 発行者IDは任意。指定した場合は同じ報酬と発行者の組み合わせにつき一度だけ発行する。
-func issue(reward_id: String, fixed_user_id: String = "", note: String = "") -> Dictionary:
+## 既定の使い切りは旧版と同じ形式で送り、繰り返し利用のときだけ利用方式を付ける。
+func issue(
+	reward_id: String,
+	fixed_user_id: String,
+	note: String,
+	usage: Variant
+) -> Dictionary:
 	var fields: Dictionary = {
 		"rewardId": reward_id,
 		"issuerUser": fixed_user_id,
 	}
+	match usage:
+		0, "single":
+			pass
+		1, "reusable":
+			fields["usage"] = usage
+		_:
+			return {"ok": false, "status": "invalid_usage"}
 	if not note.is_empty():
 		fields["note64"] = Marshalls.raw_to_base64(note.to_utf8_buffer())
 	return await _send("issue", fields)

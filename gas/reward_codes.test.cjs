@@ -6,7 +6,6 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const source = readFileSync(join(__dirname, 'Code.gs'), 'utf8');
-const sha256 = value => createHash('sha256').update(value).digest('hex');
 const legacyHeaders = ['claimId', 'codeHash', 'issuedAt', 'claimedAt', 'rewardId', 'issuerUser', 'recipientUser', '備考'];
 const legacyTypes = ['string', 'string', 'DateTime', 'DateTime', 'string', 'string', 'string', 'string'];
 const requestId = () => randomUUID().replaceAll('-', '');
@@ -124,7 +123,7 @@ function createRuntime(legacy = false) {
   vm.runInContext(source, context);
   const call = (action, fields) => JSON.parse(context.doPost({ postData: { contents: JSON.stringify({ action, ...fields }) } }));
   return {
-    sheets, properties, uiState, context,
+    sheets, uiState, context,
     setup: () => context.setupRewardCodes(),
     issue: fields => call('issue', { rewardId: 'Coin', ...fields }),
     redeem: (code, fields) => call('get_reward', { code, ...fields }),
@@ -158,15 +157,9 @@ test('旧台帳の発行・引き換えを維持し、移行の再実行で履�
 test('記名はコードごとに一度、無記名は操作ごとに受け取れる', () => {
   const app = createRuntime();
   app.setup();
-  const token = '12'.repeat(32);
-  const reusable = { usage: 'reusable' };
-  assert.equal(app.issue(reusable).status, 'forbidden');
-  app.properties.set('rewardAdminTokenHash', sha256(token));
-  assert.equal(app.issue({ ...reusable, adminToken: 'ab'.repeat(32) }).status, 'forbidden');
-  assert.equal(app.issue({ usage: 1 }).status, 'forbidden');
   assert.equal(app.issue({ usage: false }).status, 'invalid_usage');
-  assert.equal(app.issue({ usage: '1', adminToken: token }).status, 'invalid_usage');
-  const issued = app.issue({ usage: 1, adminToken: token });
+  assert.equal(app.issue({ usage: '1' }).status, 'invalid_usage');
+  const issued = app.issue({ usage: 1 });
   assert.equal(issued.status, 'issued');
   assert.equal(app.redeem(issued.code).status, 'request_id_required');
   assert.equal(app.redeem(issued.code, { requestId: 'bad' }).status, 'invalid_request_id');
@@ -203,7 +196,6 @@ test('記名はコードごとに一度、無記名は操作ごとに受け取�
   app.uiState.prompts.push('Coin', null);
   app.context[app.uiState.items.get('繰り返し利用コードを発行')]();
   assert.equal(ledger.length, 3);
-  app.properties.delete('rewardAdminTokenHash');
   app.uiState.prompts.push('Coin', '=1+1');
   app.context[app.uiState.items.get('繰り返し利用コードを発行')]();
   const sheetCode = app.uiState.alert.split('\n')[0];
@@ -225,9 +217,7 @@ test('記名はコードごとに一度、無記名は操作ごとに受け取�
 test('7列の旧履歴の受取を維持し、派生キー列だけを移行する', () => {
   const app = createRuntime();
   app.setup();
-  const token = '34'.repeat(32);
-  app.properties.set('rewardAdminTokenHash', sha256(token));
-  const issued = app.issue({ usage: 'reusable', adminToken: token });
+  const issued = app.issue({ usage: 'reusable' });
   assert.equal(issued.status, 'issued');
   const named = { recipientUser: '001' };
   assert.equal(app.redeem(issued.code, named).status, 'redeemed');

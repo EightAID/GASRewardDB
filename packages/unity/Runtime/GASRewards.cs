@@ -5,6 +5,13 @@ using UnityEngine;
 
 namespace EightAID.RewardCodes
 {
+    /// <summary>報酬コードを受け取れる回数を決める発行方式。</summary>
+    public enum RewardCodeUsage
+    {
+        Single = 0,
+        Reusable = 1,
+    }
+
     /// <summary>ゲームの設定JSONを使って、Unityのメインスレッドから報酬コードを操作する。</summary>
     public static class GASRewards
     {
@@ -16,12 +23,19 @@ namespace EightAID.RewardCodes
             public string endpoint = "";
         }
 
-        /// <summary>指定した報酬のコードを発行する。</summary>
+        /// <summary>既存の呼び出しと同じ引数で使い切りコードを発行する。</summary>
+        public static UniTask<string> IssueAsync(string rewardId, string fixedUserId, string note,
+            CancellationToken cancellationToken)
+        {
+            return IssueAsync(rewardId, fixedUserId, note, cancellationToken, RewardCodeUsage.Single);
+        }
+
+        /// <summary>指定した方式で発行する。usage を省略すると従来どおり使い切りになる。</summary>
         public static UniTask<string> IssueAsync(string rewardId, string fixedUserId = "", string note = "",
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default, RewardCodeUsage usage = RewardCodeUsage.Single)
         {
             return LoadTransport().SendAsync("issue", "", cancellationToken,
-                rewardId: rewardId ?? "", fixedUserId: fixedUserId, note: note ?? "")
+                rewardId: rewardId ?? "", fixedUserId: fixedUserId, note: note ?? "", usage: usage)
                 .ContinueWith(result => RequireSuccess(result).code);
         }
 

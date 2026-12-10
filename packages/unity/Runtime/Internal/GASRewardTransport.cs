@@ -20,6 +20,7 @@ namespace EightAID.RewardCodes
             public string recipientUser;
             public string requestId;
             public string note64;
+            public int usage;
         }
 
         private readonly string endpoint;
@@ -37,7 +38,8 @@ namespace EightAID.RewardCodes
         // RewardCodesタブの備考はUTF-8のBase64で送り、GASの本文デコードによる文字化けを避ける。
         internal async UniTask<RewardCodeResult> SendAsync(string action, string code,
             CancellationToken cancellationToken, string rewardId = null, string fixedUserId = null, string note = "",
-            string recipientUserId = null, string requestId = null)
+            string recipientUserId = null, string requestId = null,
+            RewardCodeUsage usage = RewardCodeUsage.Single)
         {
             var payload = new RequestBody
             {
@@ -48,6 +50,7 @@ namespace EightAID.RewardCodes
                 recipientUser = recipientUserId,
                 requestId = requestId,
                 note64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(note)),
+                usage = (int)usage,
             };
             using var request = new UnityWebRequest(endpoint, UnityWebRequest.kHttpVerbPOST);
             request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(JsonUtility.ToJson(payload)));
