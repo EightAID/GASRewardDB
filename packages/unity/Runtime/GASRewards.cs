@@ -30,7 +30,15 @@ namespace EightAID.RewardCodes
         public static UniTask<RewardCodeResult> GetRewardAsync(string code, CancellationToken cancellationToken = default,
             string recipientUserId = "")
         {
-            return LoadTransport().SendAsync("get_reward", code, cancellationToken, recipientUserId: recipientUserId)
+            return GetRewardWithRequestIdAsync(code, null, recipientUserId, cancellationToken);
+        }
+
+        /// <summary>繰り返し利用コードを受け取る。同じ受取操作を再試行するときは同じ requestId を渡す。</summary>
+        public static UniTask<RewardCodeResult> GetRewardWithRequestIdAsync(string code, string requestId,
+            string recipientUserId = "", CancellationToken cancellationToken = default)
+        {
+            return LoadTransport().SendAsync("get_reward", code, cancellationToken,
+                recipientUserId: recipientUserId, requestId: requestId)
                 .ContinueWith(result => result.status is "invalid_code" or "already_claimed"
                     ? result
                     : RequireSuccess(result));

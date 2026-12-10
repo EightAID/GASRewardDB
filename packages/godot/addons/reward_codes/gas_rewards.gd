@@ -12,10 +12,10 @@ static func issue(reward_id: String, fixed_user_id: String = "", note: String = 
 		return await client.issue(reward_id, fixed_user_id, note))
 
 
-## コードを一度だけ使用済みにし、ゲーム側で付与する rewardId を返す。
-static func get_reward(code: String, recipient_user_id: String = "") -> Dictionary:
+## 付与する rewardId と claimId を返す。繰り返し利用コードでは同じ受取操作の再試行に同じ request_id を渡す。
+static func get_reward(code: String, recipient_user_id: String = "", request_id: String = "") -> Dictionary:
 	return await _run(func(client: _RewardCodeClient) -> Dictionary:
-		return await client.get_reward(code, recipient_user_id))
+		return await client.get_reward(code, recipient_user_id, request_id))
 
 
 ## 並行する呼び出しごとに一時通信ノードを所有し、画面遷移をまたいでも完了時に破棄する。

@@ -24,9 +24,12 @@ func issue(reward_id: String, fixed_user_id: String = "", note: String = "") -> 
 	return await _send("issue", fields)
 
 
-## 任意の受取者IDを記録し、有効なコードを一度だけ使用済みにする。
-func get_reward(code: String, recipient_user_id: String = "") -> Dictionary:
-	return await _send("get_reward", {"code": code, "recipientUser": recipient_user_id})
+## 旧版のGASにも使い切りコードを送れるよう、操作IDは指定時だけ追加する。
+func get_reward(code: String, recipient_user_id: String = "", request_id: String = "") -> Dictionary:
+	var fields: Dictionary = {"code": code, "recipientUser": recipient_user_id}
+	if not request_id.is_empty():
+		fields["requestId"] = request_id
+	return await _send("get_reward", fields)
 
 
 ## HTTPRequestの応答をAPI共通の結果形式へ変換する。
