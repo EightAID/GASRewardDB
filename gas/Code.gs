@@ -18,6 +18,11 @@ const DATA_ROW = 3;
 const DATETIME_FORMAT = 'yyyy-mm-dd hh:mm:ss.000';
 const USAGE_SINGLE = 'single';
 const USAGE_REUSABLE = 'reusable';
+const MOCHINUI_REWARD_KEY = 'MOCHINUI_REWARD_KEY';
+const MOCHINUI_REWARD_ISSUERS = {
+  MochinuiSpecialReward: /^mochinui-[a-f0-9]{64}$/,
+  zundoko_cc_mochi: /^mochinui-test-[a-f0-9]{64}$/,
+};
 const COLUMN = { id: 0, hash: 1, issuedAt: 2, claimedAt: 3, rewardId: 4, issuerUser: 5, recipientUser: 6, note: 7, usage: 8 };
 const CLAIM_COLUMN = { id: 0, codeId: 1, claimedAt: 2, rewardId: 3, recipientUser: 4, requestId: 5 };
 
@@ -137,7 +142,7 @@ function parseRewardRequest_(event) {
   } catch (_) {
     fail_('invalid_request');
   }
-  const actions = ['issue', 'get_reward'];
+  const actions = ['issue', 'get_reward', 'account_issue', 'account_status'];
   if (!request || !actions.includes(request.action)) {
     fail_('invalid_request');
   }
@@ -149,20 +154,36 @@ function handleReward_(request) {
   const properties = PropertiesService.getScriptProperties();
   const spreadsheetId = properties.getProperty(SPREADSHEET_ID_KEY);
   if (!spreadsheetId) fail_('not_configured');
+  const key = properties.getProperty(MOCHINUI_REWARD_KEY);
+  if (request.action === 'account_issue' || request.action === 'account_status') {
+    verifyMochinuiRequest_(request, key);
+    const code = request.action === 'account_issue' ? mochinuiAccountCode_(request, key) : '';
+    return processReward_(SpreadsheetApp.openById(spreadsheetId), request, 'もちぬいパラダイス', code);
+  }
   let note = '';
   if (request.action === 'issue') {
+    if (key && Object.hasOwn(MOCHINUI_REWARD_ISSUERS, request.rewardId)) fail_('forbidden');
     note = readNote_(request.note64 ?? '');
   }
   return processReward_(SpreadsheetApp.openById(spreadsheetId), request, note);
 }
 
 // ウェブとシートで同じ入力検証・重複判定・台帳更新を使う。
-function processReward_(spreadsheet, request, note) {
+function processReward_(spreadsheet, request, note, accountCode) {
   return withRewardLock_(() => {
     const sheet = spreadsheet.getSheetByName(REWARD_SHEET);
     const width = rewardLedgerWidth_(sheet);
 
     const count = sheet.getLastRow() - DATA_ROW + 1;
+    if (request.action === 'account_issue' || request.action === 'account_status') {
+      const row = findMochinuiReward_(request, sheet, count, width);
+      if (request.action === 'account_issue') {
+        return issueMochinuiReward_(request, sheet, row, count + DATA_ROW, width, note, accountCode);
+      }
+      if (!row || !request.knownCode || row[COLUMN.hash] !== digest_(request.knownCode.replace(/-/g, ''))) fail_('code_not_found');
+      if (row[COLUMN.claimedAt] !== '') fail_('already_claimed');
+      return { ok: true, status: 'available' };
+    }
     const rows = count > 0 ? sheet.getRange(DATA_ROW, 1, count, width).getValues() : [];
     if (request.action === 'issue') {
       const usage = readUsage_(request.usage);
@@ -179,6 +200,60 @@ function processReward_(spreadsheet, request, note) {
     }
     return redeem_(sheet, row, index, request.recipientUser);
   });
+}
+
+// 本人確認済みのもちぬいGASだけに、同じアカウントのコードを取得させる。
+function verifyMochinuiRequest_(request, key) {
+  if (!key || !/^[a-f0-9]{64}$/.test(key)) fail_('not_configured');
+  const { action, rewardId, issuerUser, knownCode, issuedAt, signature } = request;
+  if (typeof rewardId !== 'string' || !Object.hasOwn(MOCHINUI_REWARD_ISSUERS, rewardId) ||
+      typeof issuerUser !== 'string' || !MOCHINUI_REWARD_ISSUERS[rewardId].test(issuerUser) ||
+      typeof knownCode !== 'string' || (knownCode !== '' && !/^[a-f0-9]{8}(?:-[a-f0-9]{8}){3}$/.test(knownCode)) ||
+      !Number.isSafeInteger(issuedAt) || Math.abs(Date.now() / 1000 - issuedAt) > 120 ||
+      typeof signature !== 'string' || !/^[a-f0-9]{64}$/.test(signature)) fail_('forbidden');
+  const message = JSON.stringify(['mochinui-account-reward-v1', action, rewardId, issuerUser, knownCode, issuedAt]);
+  const expected = rewardHmac_(message, key);
+  let mismatch = 0;
+  for (let index = 0; index < expected.length; index++) {
+    mismatch |= expected.charCodeAt(index) ^ signature.charCodeAt(index);
+  }
+  if (mismatch !== 0) fail_('forbidden');
+}
+
+// 本人に対応する候補行だけ読み、他の利用者の台帳データを転送しない。
+function findMochinuiReward_(request, sheet, count, width) {
+  if (count <= 0) return null;
+  const matches = sheet.getRange(DATA_ROW, COLUMN.issuerUser + 1, count, 1)
+    .createTextFinder(request.issuerUser).matchEntireCell(true).matchCase(true).findAll();
+  for (const match of matches) {
+    const [row] = sheet.getRange(match.getRow(), 1, 1, width).getValues();
+    if (row[COLUMN.rewardId] !== request.rewardId) continue;
+    if (row[COLUMN.usage] && row[COLUMN.usage] !== USAGE_SINGLE) fail_('already_issued');
+    return row;
+  }
+  return null;
+}
+
+// コード原文を台帳へ保存せず、通信が途切れても同じ発行者には同じ値を生成する。
+function mochinuiAccountCode_(request, key) {
+  return rewardHmac_(JSON.stringify(['mochinui-account-code-v1', request.rewardId, request.issuerUser]), key).slice(0, 32);
+}
+
+// 台帳への記録後に通信が切れても、同じコードを返して重複発行を防ぐ。
+function issueMochinuiReward_(request, sheet, existing, nextRow, width, note, accountCode) {
+  if (!existing) return appendReward_(request.rewardId, request.issuerUser, sheet, nextRow, width, USAGE_SINGLE, note, accountCode);
+  if (existing[COLUMN.claimedAt] !== '') fail_('already_claimed');
+  if (existing[COLUMN.hash] === digest_(accountCode)) return { ok: true, status: 'issued', code: displayCode_(accountCode) };
+  if (request.knownCode && existing[COLUMN.hash] === digest_(request.knownCode.replace(/-/g, ''))) {
+    return { ok: true, status: 'issued', code: request.knownCode };
+  }
+  fail_('already_issued');
+}
+
+// 命令の署名とコード生成で同じUTF-8・16進数表現を使う。
+function rewardHmac_(message, key) {
+  return Utilities.computeHmacSha256Signature(message, key, Utilities.Charset.UTF_8)
+    .map(byte => (byte & 255).toString(16).padStart(2, '0')).join('');
 }
 
 // 更新版のウェブアプリを先に公開しても、旧8列の台帳で使い切り処理を継続できる。
@@ -227,7 +302,7 @@ function withRewardLock_(execute) {
 }
 
 // 発行者を識別できる場合だけ、同じ報酬の重複発行を防ぐ。
-function issue_(request, sheet, rows, width, usage, note) {
+function issue_(request, sheet, rows, width, usage, note, accountCode) {
   const { rewardId } = request;
   if (rewardId === undefined || rewardId === '') fail_('reward_id_required');
   if (!rewardId_(rewardId)) fail_('invalid_reward_id');
@@ -236,12 +311,17 @@ function issue_(request, sheet, rows, width, usage, note) {
   const alreadyIssued = issuerUser !== '' && rows.some(row => row[COLUMN.rewardId] === rewardId && row[COLUMN.issuerUser] === issuerUser);
   if (alreadyIssued) fail_('already_issued');
 
+  return appendReward_(rewardId, issuerUser, sheet, rows.length + DATA_ROW, width, usage, note, accountCode);
+}
+
+// 重複確認と同じロック内で、確認済みの末尾に一件だけ記録する。
+function appendReward_(rewardId, issuerUser, sheet, nextRow, width, usage, note, accountCode) {
   const claimId = Utilities.getUuid();
-  // シートに残る管理IDとは別の乱数を発行し、コードのハッシュだけを保存する。
-  const code = Utilities.getUuid().replace(/-/g, '').toLowerCase();
+  // 通常発行には管理IDとは別の乱数を使い、台帳にはコードのハッシュだけを保存する。
+  const code = accountCode || Utilities.getUuid().replace(/-/g, '').toLowerCase();
   const row = [claimId, digest_(code), new Date(), '', rewardId, issuerUser, '', sheetNote_(note)];
   if (width === HEADERS.length) row.push(usage);
-  writeRewardRows_(sheet, rows.length + DATA_ROW, [row]);
+  writeRewardRows_(sheet, nextRow, [row]);
   return { ok: true, status: 'issued', code: displayCode_(code) };
 }
 
