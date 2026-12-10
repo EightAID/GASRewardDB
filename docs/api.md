@@ -11,6 +11,20 @@
 
 報酬IDを渡すと、GASが台帳に1件追加します。発行者IDを省くと毎回新しいコードが返ります。同じ発行者IDと報酬IDの組み合わせで再発行すると `already_issued` になります。コードを再表示したい場合は、発行時にゲーム側で保存してください。
 
+### 管理サーバーから繰り返し利用コードを発行する
+
+ゲーム用SDKからの発行は使い切りです。繰り返し利用コードは [スプレッドシートの発行メニュー](../README.md#スプレッドシートで発行する) または管理サーバーから発行できます。
+
+管理サーバーで暗号学的乱数32バイトを小文字の16進数にしたトークンを生成し、その文字列の SHA-256 を小文字の16進数で Apps Script のスクリプト プロパティ `rewardAdminTokenHash` に設定します。トークンの原文は管理サーバーのシークレットに保管します。管理サーバーから `/exec` に `Content-Type: text/plain;charset=UTF-8` で次のJSONを POST します。
+
+```json
+{"action":"issue","rewardId":"Coin","usage":"reusable","adminToken":"ここに管理サーバーのトークン"}
+```
+
+`usage` は使い切りなら `"single"` または数値の `0`、繰り返し利用なら `"reusable"` または数値の `1` です。省略時は使い切りです。
+
+備考が必要な場合は、UTF-8をBase64にした `note64` を指定します。`issuerUser` を指定した場合は、使い切りと共通の重複発行判定が働きます。成功時は `issued` と `code` を返します。
+
 ### IssueAsync
 
 Unityでプレイヤーに表示するコードを発行します。
@@ -49,7 +63,7 @@ if issued.ok:
 
 ## 報酬の受け取り
 
-GASが未使用のコードを使用済みにし、ゲームに報酬IDを返します。ゲーム側でそのIDに対応する報酬を付与・保存してください。GASは応答前に受取日時を記録するため、応答の受信やゲーム側の保存に失敗した後の再入力でも `already_claimed` になることがあります。
+使い切りコードでは、GASが未使用のコードを使用済みにし、ゲームに報酬IDを返します。ゲーム側でそのIDに対応する報酬を付与・保存してください。GASは応答前に受取日時を記録するため、応答の受信やゲーム側の保存に失敗した後の再入力でも `already_claimed` になることがあります。
 
 ### GetRewardAsync
 
@@ -88,6 +102,30 @@ if receipt.ok:
 
 **戻り値**　`Dictionary`。成功時は付与する報酬の `rewardId` と管理ID `claimId`、失敗時は `status` を読みます。
 
+### 繰り返し利用コードの受け取り
+
+**記名**の場合は、ゲームが受取者の固定IDを渡します。同じコードと受取者IDの組み合わせで受取済みなら `already_claimed` が返ります。操作IDの指定は任意です。
+
+```csharp
+var receipt = await GASRewards.GetRewardAsync(enteredCode, recipientUserId: playerId);
+```
+
+```gdscript
+var receipt := await GASRewards.get_reward(entered_code, player_id)
+```
+
+**無記名**の場合は、受取者IDを空欄にし、新しい受取操作ごとに小文字の16進数32桁の操作IDを生成します。操作IDは最初の送信前に保存し、同じコード・操作IDを再送すると同じ `claimId` が返ります。ゲーム側は `claimId` を報酬と一緒に保存し、同じ受取結果の二重付与を防ぎます。
+
+```csharp
+var receipt = await GASRewards.GetRewardWithRequestIdAsync(enteredCode, requestId);
+```
+
+```gdscript
+var receipt := await GASRewards.get_reward(entered_code, "", request_id)
+```
+
+操作IDは POST本文の `requestId` として送られます。使い切りコードでも同じ関数を呼べます。
+
 ## 入力できる値
 
 | 項目 | 形式 |
@@ -106,7 +144,12 @@ if receipt.ok:
 | --- | --- |
 | `already_issued` | 同じ発行者IDで同じ報酬を発行済みです。 |
 | `invalid_code` | 入力した報酬コードが見つかりません。 |
-| `already_claimed` | この報酬コードはすでに受取済みです。 |
+| `already_claimed` | 使い切りコードが使用済みか、繰り返し利用コードを同じ受取者が使用済みです。 |
+| `invalid_usage` | 発行時の利用方式が不正です。 |
+| `forbidden` | 繰り返し利用コードの発行に必要な管理者トークンを確認できません。 |
+| `request_id_required` | 繰り返し利用コードの無記名受取に必要な操作IDがありません。 |
+| `invalid_request_id` | 受取の操作IDの形式が不正です。 |
+| `request_conflict` | 同じコードと操作IDが別の受取者で記録されています。 |
 | `reward_id_required` | 発行時の報酬IDが空です。 |
 | `invalid_reward_id` | 発行時の報酬IDの形式が不正です。 |
 | `reward_id_missing` | 台帳の該当行に報酬IDがありません。 |
